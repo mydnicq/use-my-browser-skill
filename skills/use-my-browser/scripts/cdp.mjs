@@ -931,7 +931,17 @@ async function runDaemon() {
           await cdp.send('Target.closeTarget', { targetId });
           // Delete an isolated context with its tab; never touch a profile's own context.
           if (isolatedContexts.delete(targetInfo.browserContextId)) {
-            await cdp.send('Target.disposeBrowserContext', { browserContextId: targetInfo.browserContextId }).catch(() => {});
+            // closeTarget returns before a visible tab's window is gone. Disposing the context while that
+            // window still closes trips a check in Chromium and crashes the whole browser (SIGTRAP in
+            // CrBrowserMain), so wait until no target of the context is left, then a little longer.
+            const contextId = targetInfo.browserContextId;
+            for (let i = 0; i < 50; i++) {
+              const { targetInfos } = await cdp.send('Target.getTargets');
+              if (!targetInfos.some(t => t.browserContextId === contextId)) break;
+              await sleep(100);
+            }
+            await sleep(300);
+            await cdp.send('Target.disposeBrowserContext', { browserContextId: contextId }).catch(() => {});
           }
           const tab = tabs.get(targetId);
           if (tab) dropTab(tab);
